@@ -30,6 +30,8 @@ export class PhilipsAndroidTvAccessory implements AccessoryPlugin {
         this.config = config;
         this.api = api;
 
+        this.log.warn('This accessory configuration style is deprecated. Please migrate to the platform configuration.');
+
         if (this.validateConfiguration()) {
             this.api.on('didFinishLaunching', async () => {
                 this.log.debug('Executed didFinishLaunching callback');
@@ -85,7 +87,7 @@ export class PhilipsAndroidTvAccessory implements AccessoryPlugin {
             debug: false,
             name: this.config.name,
             ip: this.config.ip,
-            mac: this.config.mac,
+            macAddress: this.config.macAddress || this.config.mac,
             apiVersion: this.config.apiVersion,
             wakeUntilAPIReadyCounter: this.config.wakeUntilAPIReadyCounter,
             apiUser: this.config.apiUser,
