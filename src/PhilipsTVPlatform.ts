@@ -138,7 +138,7 @@ export class PhilipsAndroidTVPlatform implements DynamicPlatformPlugin {
           wakeUntilAPIReadyCounter: Number(tv.wakeUntilAPIReadyCounter),
           apiUser: tv.apiUser,
           apiPass: tv.apiPass,
-          alternatingPlayPause: false,
+          alternatingPlayPause: tv.alternativePlayPause || false,
           broadcastIP: tv.broadcastIP,
           channels: {
               useFavorites: tv.channels?.useFavorites || false,
@@ -147,8 +147,8 @@ export class PhilipsAndroidTVPlatform implements DynamicPlatformPlugin {
               channels: tv.channels?.channels || [],
           },
           apps: tv.apps || [],
-          wakeOnLanTimeout: this.config.wakeOnLanTimeout,
-          wakeOnLanRequests: this.config.wakeOnLanRequests,
+          wakeOnLanTimeout: tv.wakeOnLanTimeout || this.config.wakeOnLanTimeout || 1000,
+          wakeOnLanRequests: tv.wakeOnLanRequests || this.config.wakeOnLanRequests || 1,
       };
   }
 

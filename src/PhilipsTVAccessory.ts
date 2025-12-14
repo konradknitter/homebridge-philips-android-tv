@@ -12,6 +12,30 @@ import {
 import { Authentication, PhilipsTV, PhilipsTVConfig } from '@konradknitter/philipsandroidtv';
 import PhilipsTVChannels from './PhilipsTVChannels';
 
+interface ConfiguredApp {
+    name: string;
+    type: 'app' | 'channel';
+}
+
+interface PhilipsApp {
+    label: string;
+    intent: {
+        component: {
+            packageName: string;
+            className: string;
+        };
+        action: string;
+    };
+    order: number;
+    id: string;
+    type: string;
+}
+
+interface PhilipsAppsResponse {
+    version: number;
+    applications: PhilipsApp[];
+}
+
 export interface PhilipsTVPluginConfig {
     debug: boolean;
     name: string;
@@ -40,8 +64,11 @@ export class PhilipsTVAccessory {
     private readonly config: PhilipsTVPluginConfig;
     private readonly channels: PhilipsTVChannels;
     private readonly log: Logger;
-    private apps = {};
-    private configuredApps = {};
+    private apps: PhilipsAppsResponse = { version: 0, applications: [] };
+    private rawChannels: any = { Channel: [] };
+    private configuredApps: Record<number, ConfiguredApp> = {};
+    private appPackageToId: Map<string, number> = new Map();
+    private channelNameToId: Map<string, number> = new Map();
     private tvService?: Service;
     private tvSpeaker?: Service;
     private informationService?: Service;
@@ -66,6 +93,7 @@ export class PhilipsTVAccessory {
     };
 
     private volumeDebounceTimer: NodeJS.Timeout | null = null;
+    private keyMap: Map<CharacteristicValue, string> = new Map();
 
     constructor(log: Logger, api: API, accessory: PlatformAccessory, config: PhilipsTVPluginConfig) {
         this.accessory = accessory;
@@ -73,6 +101,8 @@ export class PhilipsTVAccessory {
         this.config = config;
         this.log = log;
         this.channels = new PhilipsTVChannels;
+
+        this.initializeKeyMap();
 
         const auth: Authentication = {
             user: config.apiUser,
@@ -116,12 +146,13 @@ export class PhilipsTVAccessory {
             const apps = await this.tv.getApplications();
             this.log.debug('[' + this.config.name + '] Applications: (lenght) ' + apps.applications.length);
     
-            this.apps = apps;
+            this.apps = apps as unknown as PhilipsAppsResponse;
     
             const channels = await this.tv.getTVChannels();
             this.log.debug('[' + this.config.name + '] Channels: (lenght) ' + channels.Channel.length);
+            this.rawChannels = channels;
     
-            this.channels.reloadChannels(JSON.stringify(channels));
+            this.channels.reloadChannels(channels);
     
             await this.tv.getVolumePercentage();
         } catch {
@@ -129,9 +160,7 @@ export class PhilipsTVAccessory {
         }
     }
 
-    async setupPlatformAccessory() {
-        this.accessory.context.isexternal = true;
-
+    private setupTVService() {
         this.tvService = new this.api.hap.Service.Television(this.accessory.displayName, this.accessory.displayName);
         this.tvService.setCharacteristic(this.api.hap.Characteristic.ConfiguredName, this.accessory.displayName);
 
@@ -150,7 +179,9 @@ export class PhilipsTVAccessory {
 
         this.tvService.getCharacteristic(this.api.hap.Characteristic.RemoteKey)
             .on('set', this.sendKey.bind(this));
+    }
 
+    private setupSpeakerService() {
         this.tvSpeaker = new this.api.hap.Service.TelevisionSpeaker(this.accessory.displayName, 'speaker');
 
         this.tvSpeaker.setCharacteristic(this.api.hap.Characteristic.Active, this.api.hap.Characteristic.Active.ACTIVE);
@@ -168,19 +199,29 @@ export class PhilipsTVAccessory {
       
         this.tvSpeaker.getCharacteristic(this.api.hap.Characteristic.VolumeSelector)
             .on('set', this.sendVolumeControl.bind(this));
+    }
 
+    private setupInformationService() {
         this.informationService = new this.api.hap.Service.AccessoryInformation()
             .setCharacteristic(this.api.hap.Characteristic.Name, this.accessory.displayName)
             .setCharacteristic(this.api.hap.Characteristic.Manufacturer, 'Philips');
+    }
 
-        this.tvService.addLinkedService(this.tvSpeaker);
-        this.tvService.addLinkedService(this.informationService);
+    async setupPlatformAccessory() {
+        this.accessory.context.isexternal = true;
 
-        this.accessory.addService(this.tvService);
-        this.accessory.addService(this.tvSpeaker);
+        this.setupTVService();
+        this.setupSpeakerService();
+        this.setupInformationService();
 
-        if (this.config.apps && this.config.apps.length > 0 && this.apps && Object.keys(this.apps).length !== 0) {
-            for (const application of (this.apps as any).applications) {
+        this.tvService!.addLinkedService(this.tvSpeaker!);
+        this.tvService!.addLinkedService(this.informationService!);
+
+        this.accessory.addService(this.tvService!);
+        this.accessory.addService(this.tvSpeaker!);
+
+        if (this.config.apps && this.config.apps.length > 0 && this.apps && this.apps.applications.length > 0) {
+            for (const application of this.apps.applications) {
                 if (this.config.apps.includes(application.label)) {
                     this.setupApplication(application);
                 }
@@ -189,13 +230,21 @@ export class PhilipsTVAccessory {
 
         this.log.info('[' + this.config.name + '] Applications setup finished');
 
-        const channels = await this.tv.getTVChannels();
+        const channels = this.rawChannels;
+        let favoriteChannels: any = null;
+        if (this.config.channels.useFavorites) {
+            try {
+                favoriteChannels = await this.tv.getFavoriteList(this.config.channels.favoriteListId);
+            } catch (e) {
+                this.log.error('[' + this.config.name + '] Failed to fetch favorite channels:', e);
+            }
+        }
+
         for (const channel of channels.Channel) {
             if (this.config.channels.includeAll 
                 || (this.config.channels.channels && this.config.channels.channels.includes(channel.name))) {
                 this.setupChannel(channel);
-            } else if (this.config.channels.useFavorites) {
-                const favoriteChannels = await this.tv.getFavoriteList(this.config.channels.favoriteListId);
+            } else if (this.config.channels.useFavorites && favoriteChannels) {
                 for (const favoriteChannel of favoriteChannels.channels) {
                     if (channel.ccid === favoriteChannel.ccid) {
                         this.setupChannel(channel);
@@ -226,43 +275,7 @@ export class PhilipsTVAccessory {
             }
 
             if (this.on) {
-                const [volume, app, tvChannel] = await Promise.all([
-                    this.tv.getVolumePercentage().catch(e => {
-                        this.log.debug('Failed to fetch volume:', e);
-                        return this.volume; // Return current known volume on error
-                    }),
-                    this.tv.getCurrentActivity().catch(e => {
-                        this.log.debug('Failed to fetch current activity:', e);
-                        return this.currentApp; // Return current known app on error
-                    }),
-                    this.tv.getCurrentTVChannel().catch(e => {
-                        this.log.debug('Failed to fetch current channel:', e);
-                        return this.currentChannel; // Return current known channel on error
-                    }),
-                ]);
-
-                if (volume !== this.volume) {
-                    this.log.info('[' + this.config.name + '] TV volume has been changed to ' + volume + '%.');
-                    this.volume = volume;
-                    if (volume > 0) {
-                        this.lastPositiveVolume = this.volume;
-                    }
-                    this.tvSpeaker!.updateCharacteristic(this.api.hap.Characteristic.Volume, this.volume);
-                    this.tvSpeaker!.updateCharacteristic(this.api.hap.Characteristic.Mute, this.volume === 0);
-                }
-
-                if (app.component.packageName !== this.currentApp.component.packageName) {
-                    this.currentApp = app;
-                    this.log.info('[' + this.config.name + '] Current application has been changed to ' + app.component.packageName + '.');
-                }
-
-                if (tvChannel.channel && tvChannel.channel.name !== this.currentChannel.channel.name) {
-                    this.currentChannel = tvChannel;
-                    this.log.info('[' + this.config.name + '] TV Channel has been changed to ' + tvChannel.channel.name + '.');
-                }
-
-                const activeId = this.getActiveIdentifierFromState(this.currentApp, this.currentChannel);
-                this.tvService!.updateCharacteristic(this.api.hap.Characteristic.ActiveIdentifier, activeId);
+                await this.updateTVState();
             }
         } catch (err) {
             if (this.responsive) {
@@ -278,10 +291,61 @@ export class PhilipsTVAccessory {
         }
     }
 
+    private async updateTVState() {
+        const [volume, app, tvChannel] = await Promise.all([
+            this.tv.getVolumePercentage().catch(e => {
+                this.log.debug('Failed to fetch volume:', e);
+                return this.volume; // Return current known volume on error
+            }),
+            this.tv.getCurrentActivity().catch(e => {
+                this.log.debug('Failed to fetch current activity:', e);
+                return this.currentApp; // Return current known app on error
+            }),
+            this.tv.getCurrentTVChannel().catch(e => {
+                this.log.debug('Failed to fetch current channel:', e);
+                return this.currentChannel; // Return current known channel on error
+            }),
+        ]);
+
+        this.updateVolume(volume);
+        this.updateApp(app);
+        this.updateChannel(tvChannel);
+
+        const activeId = this.getActiveIdentifierFromState(this.currentApp, this.currentChannel);
+        this.tvService!.updateCharacteristic(this.api.hap.Characteristic.ActiveIdentifier, activeId);
+    }
+
+    private updateVolume(volume: number) {
+        if (volume !== this.volume) {
+            this.log.info('[' + this.config.name + '] TV volume has been changed to ' + volume + '%.');
+            this.volume = volume;
+            if (volume > 0) {
+                this.lastPositiveVolume = this.volume;
+            }
+            this.tvSpeaker!.updateCharacteristic(this.api.hap.Characteristic.Volume, this.volume);
+            this.tvSpeaker!.updateCharacteristic(this.api.hap.Characteristic.Mute, this.volume === 0);
+        }
+    }
+
+    private updateApp(app: any) {
+        if (app.component.packageName !== this.currentApp.component.packageName) {
+            this.currentApp = app;
+            this.log.info('[' + this.config.name + '] Current application has been changed to ' + app.component.packageName + '.');
+        }
+    }
+
+    private updateChannel(tvChannel: any) {
+        if (tvChannel.channel && tvChannel.channel.name !== this.currentChannel.channel.name) {
+            this.currentChannel = tvChannel;
+            this.log.info('[' + this.config.name + '] TV Channel has been changed to ' + tvChannel.channel.name + '.');
+        }
+    }
+
     setupChannel(channel: Record<string, string>) {
         const i = Object.keys(this.configuredApps).length;
 
         this.configuredApps[i] = {'name': channel.name, 'type': 'channel'};
+        this.channelNameToId.set(channel.name, i);
         const service = new this.api.hap.Service.InputSource(this.accessory.displayName + channel.name, channel.name);
                             
         service.setCharacteristic(this.api.hap.Characteristic.Identifier, i);
@@ -302,9 +366,10 @@ export class PhilipsTVAccessory {
         this.tvService!.addLinkedService(service);
     }
 
-    setupApplication(application: Record<string, string>) {
+    setupApplication(application: PhilipsApp) {
         let i = Object.keys(this.configuredApps).length;
         this.configuredApps[i] = {'name': application.label, 'type': 'app'};
+        this.appPackageToId.set(application.intent.component.packageName, i);
         const service = new this.api.hap.Service.InputSource(this.accessory.displayName + application.label, application.label);
                     
         service.setCharacteristic(this.api.hap.Characteristic.Identifier, i++);
@@ -394,9 +459,7 @@ export class PhilipsTVAccessory {
         }
     }
 
-    async sendKey(remoteKey: CharacteristicValue, callback: CharacteristicSetCallback) {
-        // https://developers.homebridge.io/#/characteristic/RemoteKey
-        // https://github.com/eslavnov/pylips/wiki/Input-key-(POST)
+    private initializeKeyMap() {
         const keyMapArray = [
             [this.api.hap.Characteristic.RemoteKey.REWIND, 'Rewind'],
             [this.api.hap.Characteristic.RemoteKey.FAST_FORWARD, 'FastForward'],
@@ -412,12 +475,16 @@ export class PhilipsTVAccessory {
             [this.api.hap.Characteristic.RemoteKey.PLAY_PAUSE, 'PlayPause'],
             [this.api.hap.Characteristic.RemoteKey.INFORMATION, 'Home'],
         ];
-        const keyMap : Map<CharacteristicValue, string> = new Map();
 
         for (const key of keyMapArray) {
-            keyMap.set(key[0], key[1] as string);
+            this.keyMap.set(key[0], key[1] as string);
         }
+    }
 
+    async sendKey(remoteKey: CharacteristicValue, callback: CharacteristicSetCallback) {
+        // https://developers.homebridge.io/#/characteristic/RemoteKey
+        // https://github.com/eslavnov/pylips/wiki/Input-key-(POST)
+        
         let key = '';
         if (this.config.alternatingPlayPause && remoteKey === this.api.hap.Characteristic.RemoteKey.PLAY_PAUSE) {
             if (this.lastPlayPause === 'Pause') {
@@ -428,8 +495,8 @@ export class PhilipsTVAccessory {
                 this.lastPlayPause = 'Pause';
             }
         } else {
-            if (keyMap.has(remoteKey)) {
-                key = keyMap.get(remoteKey) as string;
+            if (this.keyMap.has(remoteKey)) {
+                key = this.keyMap.get(remoteKey) as string;
             } else {
                 this.log.error('[' + this.config.name + '] Unsupported key ' + remoteKey);
             }
@@ -449,23 +516,21 @@ export class PhilipsTVAccessory {
     }
 
     private getActiveIdentifierFromState(app: any, channel: any): number {
-        if (app.component.packageName === 'NA'
-            || app.component.packageName === 'org.droidtv.zapster'
-            || app.component.packageName === 'org.droidtv.playtv') {
-            for (const [app_id, configuredApp] of Object.entries(this.configuredApps)) {  
-                if ((configuredApp as any).name === channel.channel.name){
-                    return Number(app_id);
-                }
+        const packageName = app.component.packageName;
+        
+        // Check if we are in a "TV" context (not an app)
+        if (packageName === 'NA'
+            || packageName === 'org.droidtv.zapster'
+            || packageName === 'org.droidtv.playtv') {
+            
+            // Look for a configured channel matching the current channel name
+            if (channel.channel && channel.channel.name && this.channelNameToId.has(channel.channel.name)) {
+                return this.channelNameToId.get(channel.channel.name)!;
             }
         } else {
-            for (const application of (this.apps as any).applications) {
-                if (application.intent.component.packageName === app.component.packageName) {
-                    for (const [app_id, configuredApp] of Object.entries(this.configuredApps)) {  
-                        if ((configuredApp as any).name === application.label){
-                            return Number(app_id);
-                        }
-                    }
-                }
+            // Look for a configured app matching the current package name
+            if (this.appPackageToId.has(packageName)) {
+                return this.appPackageToId.get(packageName)!;
             }
         }
         return 0;
@@ -473,19 +538,24 @@ export class PhilipsTVAccessory {
 
     async launchActivity(value: CharacteristicValue, callback: CharacteristicSetCallback) {
         callback(null);
-        if (this.configuredApps[Number(value)].type === 'app') {
-            for (const application of (this.apps as any).applications) {
-                if (application.label === this.configuredApps[Number(value)].name) {
-                    try {
-                        await this.tv.launchApplication(application);
-                    } catch (err) {
-                        this.log.debug('Launch Application failed:' + err);
-                    }
-                    return;
+        const appId = Number(value);
+        const configuredApp = this.configuredApps[appId];
+
+        if (!configuredApp) {
+            return;
+        }
+
+        if (configuredApp.type === 'app') {
+            const application = this.apps.applications.find(a => a.label === configuredApp.name);
+            if (application) {
+                try {
+                    await this.tv.launchApplication(application as any);
+                } catch (err) {
+                    this.log.debug('Launch Application failed:' + err);
                 }
             }
-        } else if (this.configuredApps[Number(value)].type === 'channel') {
-            const channel = this.channels.getObjectByName(this.configuredApps[Number(value)].name);
+        } else if (configuredApp.type === 'channel') {
+            const channel = this.channels.getObjectByName(configuredApp.name);
             const channelRequest = {'channel': channel};
 
             try {

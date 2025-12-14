@@ -9,18 +9,18 @@ class PhilipsTVChannels {
     private channelMap = new Map<string, Channel>();
     private nameMap = new Map<string, Channel>();
     
-    reloadChannels(listChannels: string) {
-        const channels = JSON.parse(listChannels);
-
+    reloadChannels(channels: any) {
         this.channelMap.clear();
         this.nameMap.clear();
 
-        for (const channel of channels.Channel) {
-            const channelObj = {
-                ccid: channel.ccid, name: channel.name, object: channel,
-            };
-            this.channelMap.set(channel.ccid, channelObj);
-            this.nameMap.set(channel.name, channelObj);
+        if (channels && channels.Channel) {
+            for (const channel of channels.Channel) {
+                const channelObj = {
+                    ccid: channel.ccid, name: channel.name, object: channel,
+                };
+                this.channelMap.set(channel.ccid, channelObj);
+                this.nameMap.set(channel.name, channelObj);
+            }
         }
     }
 
