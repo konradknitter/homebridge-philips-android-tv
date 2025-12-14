@@ -16,7 +16,7 @@ export interface PhilipsTVPluginConfig {
     debug: boolean;
     name: string;
     ip: string;
-    mac: string;
+    macAddress: string;
     apiVersion: number;
     wakeUntilAPIReadyCounter: number;
     apiUser: string;
@@ -65,6 +65,8 @@ export class PhilipsTVAccessory {
         },
     };
 
+    private volumeDebounceTimer: NodeJS.Timeout | null = null;
+
     constructor(log: Logger, api: API, accessory: PlatformAccessory, config: PhilipsTVPluginConfig) {
         this.accessory = accessory;
         this.api = api;
@@ -98,7 +100,7 @@ export class PhilipsTVAccessory {
             tvConfig.broadcastIP = this.config.broadcastIP;
         }
         
-        this.tv = new PhilipsTV(config.ip, config.mac, auth, tvConfig);
+        this.tv = new PhilipsTV(config.ip, config.macAddress, auth, tvConfig);
     }
 
     getSupportingServices() {
@@ -133,9 +135,6 @@ export class PhilipsTVAccessory {
         this.tvService = new this.api.hap.Service.Television(this.accessory.displayName, this.accessory.displayName);
         this.tvService.setCharacteristic(this.api.hap.Characteristic.ConfiguredName, this.accessory.displayName);
 
-        this.tvService = new this.api.hap.Service.Television(this.accessory.displayName, this.accessory.displayName);
-        this.tvService.setCharacteristic(this.api.hap.Characteristic.ConfiguredName, this.accessory.displayName);
-
         this.tvService.getCharacteristic(this.api.hap.Characteristic.ActiveIdentifier)
             .on(CharacteristicEventTypes.GET, this.getCurrentActivity.bind(this))
             .on(CharacteristicEventTypes.SET, this.launchActivity.bind(this));
@@ -153,6 +152,8 @@ export class PhilipsTVAccessory {
             .on('set', this.sendKey.bind(this));
 
         this.tvSpeaker = new this.api.hap.Service.TelevisionSpeaker(this.accessory.displayName, 'speaker');
+
+        this.tvSpeaker.setCharacteristic(this.api.hap.Characteristic.Active, this.api.hap.Characteristic.Active.ACTIVE);
 
         this.tvSpeaker.getCharacteristic(this.api.hap.Characteristic.Mute)
             .on('get', this.getMute.bind(this))
@@ -205,9 +206,7 @@ export class PhilipsTVAccessory {
 
         this.log.info('[' + this.config.name + '] Channels setup finished');
 
-        setInterval(() => {
-            this.checkStatus();
-        }, 5000);
+        this.checkStatus();
     }
 
     async checkStatus() {
@@ -219,43 +218,51 @@ export class PhilipsTVAccessory {
                 this.responsive = true;
             }
 
-            if (powerState.powerstate === 'On') {
-                if (!this.on) {
-                    this.log.info('[' + this.config.name + '] TV has been turn on.');
-                    this.on = true;
-                    this.tvService!.updateCharacteristic(this.api.hap.Characteristic.Active, this.on);
-                }
-            } else {
-                if (this.on) {
-                    this.log.info('[' + this.config.name + '] TV has been turned off.');
-                    this.on = false;
-                    this.tvService!.updateCharacteristic(this.api.hap.Characteristic.Active, this.on);
-                }
-            }
-            
-            const volume = await this.tv.getVolumePercentage();
-
-            if (volume !== this.volume) {
-                this.log.info('[' + this.config.name + '] TV volume has been changed to ' + volume + '%.');
-                this.volume = volume;
-                if (volume > 0) {
-                    this.lastPositiveVolume = this.volume;
-                }
-                this.tvSpeaker!.updateCharacteristic(this.api.hap.Characteristic.Volume, this.volume);
-                this.tvSpeaker!.updateCharacteristic(this.api.hap.Characteristic.Mute, this.volume === 0);
+            const isOn = powerState.powerstate === 'On';
+            if (isOn !== this.on) {
+                this.on = isOn;
+                this.log.info('[' + this.config.name + '] TV has been turned ' + (this.on ? 'on' : 'off') + '.');
+                this.tvService!.updateCharacteristic(this.api.hap.Characteristic.Active, this.on);
             }
 
-            const app = await this.tv.getCurrentActivity();
-            if (app.component.packageName !== this.currentApp.component.packageName) {
-                this.currentApp = app;
-                this.log.info('[' + this.config.name + '] Current application has been changed to ' + app.component.packageName + '.');
-            }
+            if (this.on) {
+                const [volume, app, tvChannel] = await Promise.all([
+                    this.tv.getVolumePercentage().catch(e => {
+                        this.log.debug('Failed to fetch volume:', e);
+                        return this.volume; // Return current known volume on error
+                    }),
+                    this.tv.getCurrentActivity().catch(e => {
+                        this.log.debug('Failed to fetch current activity:', e);
+                        return this.currentApp; // Return current known app on error
+                    }),
+                    this.tv.getCurrentTVChannel().catch(e => {
+                        this.log.debug('Failed to fetch current channel:', e);
+                        return this.currentChannel; // Return current known channel on error
+                    }),
+                ]);
 
-            const tvChannel = await this.tv.getCurrentTVChannel();
+                if (volume !== this.volume) {
+                    this.log.info('[' + this.config.name + '] TV volume has been changed to ' + volume + '%.');
+                    this.volume = volume;
+                    if (volume > 0) {
+                        this.lastPositiveVolume = this.volume;
+                    }
+                    this.tvSpeaker!.updateCharacteristic(this.api.hap.Characteristic.Volume, this.volume);
+                    this.tvSpeaker!.updateCharacteristic(this.api.hap.Characteristic.Mute, this.volume === 0);
+                }
 
-            if (tvChannel.channel && tvChannel.channel.name !== this.currentChannel.channel.name) {
-                this.currentChannel = tvChannel;
-                this.log.info('[' + this.config.name + '] TV Channel has been changed to ' + tvChannel.channel.name + '.');
+                if (app.component.packageName !== this.currentApp.component.packageName) {
+                    this.currentApp = app;
+                    this.log.info('[' + this.config.name + '] Current application has been changed to ' + app.component.packageName + '.');
+                }
+
+                if (tvChannel.channel && tvChannel.channel.name !== this.currentChannel.channel.name) {
+                    this.currentChannel = tvChannel;
+                    this.log.info('[' + this.config.name + '] TV Channel has been changed to ' + tvChannel.channel.name + '.');
+                }
+
+                const activeId = this.getActiveIdentifierFromState(this.currentApp, this.currentChannel);
+                this.tvService!.updateCharacteristic(this.api.hap.Characteristic.ActiveIdentifier, activeId);
             }
         } catch (err) {
             if (this.responsive) {
@@ -265,6 +272,9 @@ export class PhilipsTVAccessory {
             if (this.config.debug) {
                 this.log.debug('checkStatus: error:' + err);
             }
+        } finally {
+            const interval = this.on ? 3000 : 15000;
+            setTimeout(() => this.checkStatus(), interval);
         }
     }
 
@@ -355,12 +365,20 @@ export class PhilipsTVAccessory {
     }
 
     async setVolume(value: CharacteristicValue, callback: CharacteristicSetCallback) {
-        try {
-            await this.tv.setVolumePercentage(value as number);
-            callback(null, value);
-        } catch (err) {
-            callback(err);
+        this.volume = value as number;
+        callback(null);
+
+        if (this.volumeDebounceTimer) {
+            clearTimeout(this.volumeDebounceTimer);
         }
+
+        this.volumeDebounceTimer = setTimeout(async () => {
+            try {
+                await this.tv.setVolumePercentage(value as number);
+            } catch (err) {
+                this.log.error('Failed to set volume:', err);
+            }
+        }, 500);
     }
 
     async sendVolumeControl(remoteKey: CharacteristicValue, callback: CharacteristicSetCallback) {
@@ -426,29 +444,31 @@ export class PhilipsTVAccessory {
     }
 
     async getCurrentActivity(callback: CharacteristicGetCallback) {
-        if (this.currentApp.component.packageName === 'NA'
-            || this.currentApp.component.packageName === 'org.droidtv.zapster'
-            || this.currentApp.component.packageName === 'org.droidtv.playtv') {
-            for (const [app_id, app] of Object.entries(this.configuredApps)) {  
-                    
-                if ((app as any).name === this.currentChannel.channel.name){
-                    callback(null, Number(app_id));
-                    return;
+        const activeId = this.getActiveIdentifierFromState(this.currentApp, this.currentChannel);
+        callback(null, activeId);
+    }
+
+    private getActiveIdentifierFromState(app: any, channel: any): number {
+        if (app.component.packageName === 'NA'
+            || app.component.packageName === 'org.droidtv.zapster'
+            || app.component.packageName === 'org.droidtv.playtv') {
+            for (const [app_id, configuredApp] of Object.entries(this.configuredApps)) {  
+                if ((configuredApp as any).name === channel.channel.name){
+                    return Number(app_id);
                 }
             }
         } else {
-            for (const app of (this.apps as any).applications) {
-                if (app.intent.component.packageName === this.currentApp.component.packageName) {
+            for (const application of (this.apps as any).applications) {
+                if (application.intent.component.packageName === app.component.packageName) {
                     for (const [app_id, configuredApp] of Object.entries(this.configuredApps)) {  
-                        if ((configuredApp as any).name === app.label){
-                            callback(null, Number(app_id));
-                            return;
+                        if ((configuredApp as any).name === application.label){
+                            return Number(app_id);
                         }
                     }
                 }
             }
         }
-        callback(null, 0);
+        return 0;
     }
 
     async launchActivity(value: CharacteristicValue, callback: CharacteristicSetCallback) {

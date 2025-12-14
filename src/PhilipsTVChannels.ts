@@ -6,45 +6,34 @@ interface Channel {
 }
 
 class PhilipsTVChannels {
-    public channels : Channel[] = [];
+    private channelMap = new Map<string, Channel>();
+    private nameMap = new Map<string, Channel>();
     
     reloadChannels(listChannels: string) {
         const channels = JSON.parse(listChannels);
 
-        this.channels = [];
+        this.channelMap.clear();
+        this.nameMap.clear();
 
         for (const channel of channels.Channel) {
-            this.channels.push({
+            const channelObj = {
                 ccid: channel.ccid, name: channel.name, object: channel,
-            });
+            };
+            this.channelMap.set(channel.ccid, channelObj);
+            this.nameMap.set(channel.name, channelObj);
         }
     }
 
     getObjectByName(name: string) : Record<string, string> {
-        for (const channel of this.channels) {
-            if (channel.name === name) {
-                return channel.object;
-            }
-        }
-        return {};
+        return this.nameMap.get(name)?.object || {};
     }
 
     getNameByCcid(ccid: string) : string {
-        for (const channel of this.channels) {
-            if (channel.ccid === ccid) {
-                return channel.name;
-            }
-        }
-        return '';
+        return this.channelMap.get(ccid)?.name || '';
     }
     
     getObjectByCcid(ccid: string) : Record<string, string> {
-        for (const channel of this.channels) {
-            if (channel.ccid === ccid) {
-                return channel.object;
-            }
-        }
-        return {};
+        return this.channelMap.get(ccid)?.object || {};
     }
 }
 

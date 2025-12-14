@@ -1,96 +1,108 @@
 <link rel="stylesheet" href="css/style.css">
 
-<div id="welcome" class="card card-body">
-  <h1>Philips Android TV Homebridge Plugin</h1>
-  <h2>Configuration Wizard</h2>
+<div class="container mt-4">
+  <div id="welcome" class="card">
+    <div class="card-body">
+      <h1>Philips Android TV</h1>
+      <h2 class="text-muted">Configuration Wizard</h2>
+      <p class="lead">Easily pair your TV with Homebridge.</p>
 
-  <div id="tvs">
-    <button id="connectNewTV" type="submit" class="btn btn-primary center-it">Pair new TV</button>
-  </div>
-  <hr/>
-  <button id="parameterEditor" type="submit" class="btn center-it">Parameter Editor</button>
-</div>
-
-<div id="instructions" class="card card-body">
-  <h1>Instructions</h1>
-  <div>
-    <p>This application pairs with Philips Android TV, providing API credentials essential for the Homebridge plugin.
-    </p>
-    Go to:
-    <ol>
-      <li>TV Settings</li>
-      <li>Network</li>
-      <li>Wired network or Wi-Fi</li>
-      <li>Show network settings</li>
-    </ol>
-    On the TV screen you will see two pieces of information required to be provided to the plugin:
-    <ul>
-      <li>IPv4 Address of TV. Necessary for the pairing process and all later interactions with TV.</li>
-      <li>MAC Address (Wired or Wireless). Necessary for Wake over LAN features. (Turning the TV on from deep sleep).
-      </li>
-    </ul>
-    On the same level in Settings as "Show network settings", you should find WoWLAN settings - make sure that it's
-    enabled if you want to use the Wake over Wireless LAN feature.
+      <div id="tvs" class="mb-3">
+        <button id="connectNewTV" type="button" class="btn btn-primary btn-lg center-it">Pair New TV</button>
+      </div>
+    </div>
   </div>
 
-  <button class="startPairingProcess btn btn-primary center-it">Start Pairing Process</button>
-</div>
+  <div id="instructions" class="card" style="display:none;">
+    <div class="card-body">
+      <h1>Instructions</h1>
+      <div class="mb-4">
+        <p>This wizard will guide you through pairing your Philips Android TV to generate the necessary API credentials.</p>
+        
+        <h5>Step 1: Prepare your TV</h5>
+        <ol>
+          <li>Go to <strong>Settings</strong> > <strong>Network</strong></li>
+          <li>Select <strong>Wired network</strong> or <strong>Wi-Fi</strong></li>
+          <li>Select <strong>Show network settings</strong></li>
+        </ol>
+        
+        <div class="alert alert-info">
+          <strong>Note:</strong> Please enable <strong>WoWLAN</strong> (Wake over Wireless LAN) in the network settings if you wish to turn on the TV from HomeKit.
+        </div>
 
-<div id="pairing" class="card card-body">
-  <h1>Pairing</h1>
-  <div>
-    To start the pairing process, be in front of the TV, and provide a TV's IPv4 Address.
+        <h5>Step 2: Gather Information</h5>
+        <p>You will need the following information displayed on your TV screen:</p>
+        <ul>
+          <li><strong>IPv4 Address</strong>: Required for communication.</li>
+          <li><strong>MAC Address</strong>: Required for Wake-on-LAN features.</li>
+        </ul>
+      </div>
+
+      <button class="startPairingProcess btn btn-primary btn-lg center-it">Start Pairing Process</button>
+    </div>
   </div>
-  <form>
-    <fieldset>
-      <legend>Basic Connection Parameters</legend>
-      <div>
-        <label for="name">Name (mandatory)</label>
-        <input type="text" id="name" class="form-control" placeholder="Living Room TV" />
-      </div>
-      <div>
-        <label for="ip">IPv4 Address (mandatory)</label>
-        <input type="text" id="ip" class="form-control" placeholder="192.168.0.123" />
-      </div>
-      <div>
-        <label for="ip">MAC Address</label>
-        <input type="text" id="mac" class="form-control" placeholder="FF:FB:DD:FF:CC:00" />
-      </div>
-    </fieldset>
-  </form>
-  <button id="startPair" type="submit" class="btn btn-primary center-it">Start Pairing</button>
-</div>
 
-<div id="pairAuthentication" class="card">
-  <h1>Pairing Authentication</h1>
-  <div>
-    TV should show notification with PIN.
+  <div id="pairing" class="card" style="display:none;">
+    <div class="card-body">
+      <h1>Pairing</h1>
+      <p class="mb-4">Please enter the details found on your TV screen.</p>
+      
+      <form>
+        <div class="form-group">
+          <label for="name">TV Name</label>
+          <input type="text" id="name" class="form-control" placeholder="e.g. Living Room TV" required />
+          <small class="form-text text-muted">A friendly name for this accessory in HomeKit.</small>
+        </div>
+        <div class="form-group">
+          <label for="ip">IPv4 Address</label>
+          <input type="text" id="ip" class="form-control" placeholder="e.g. 192.168.1.10" required />
+        </div>
+        <div class="form-group">
+          <label for="mac">MAC Address</label>
+          <input type="text" id="mac" class="form-control" placeholder="e.g. AA:BB:CC:DD:EE:FF" />
+          <small class="form-text text-muted">Required for turning the TV on.</small>
+        </div>
+      </form>
+      <button id="startPair" type="button" class="btn btn-primary btn-lg center-it mt-3">Start Pairing</button>
+    </div>
   </div>
-  <form>
-    <fieldset>
-      <legend>Authentication</legend>
-      <div>
-        <input type="text" id="pin" placeholder="0000" />
-        <label for="pin">PIN</label>
+
+  <div id="pairAuthentication" class="card" style="display:none;">
+    <div class="card-body">
+      <h1>Authentication</h1>
+      <div class="alert alert-warning">
+        Check your TV screen for a 4-digit PIN code.
       </div>
-    </fieldset>
-  </form>
-  <button id="pairAuthenticationButton" type="submit" class="btn btn-primary center-it">Authenticate</button>
-</div>
+      <form>
+        <div class="form-group">
+          <label for="pin">PIN Code</label>
+          <input type="text" id="pin" class="form-control form-control-lg text-center" placeholder="0000" maxlength="4" style="letter-spacing: 5px; font-weight: bold;" />
+        </div>
+      </form>
+      <button id="pairAuthenticationButton" type="button" class="btn btn-primary btn-lg center-it mt-3">Authenticate</button>
+    </div>
+  </div>
 
-<div id="pairSuccess" class="card">
-  <h1>Pairing Complete</h1>
-  <p>Please save API Login and API Password</p>
-  <div>API Login</div>
-  <span id="login">{{}}</span>
+  <div id="pairSuccess" class="card" style="display:none;">
+    <div class="card-body text-center">
+      <h1 class="text-success">Pairing Complete!</h1>
+      <p class="lead">Your TV has been successfully paired.</p>
+      
+      <div class="alert alert-success text-left">
+        <p><strong>API Login:</strong> <span id="login" class="font-weight-bold"></span></p>
+        <p class="mb-0"><strong>API Password:</strong> <span id="password" class="font-weight-bold"></span></p>
+      </div>
+      
+      <p class="text-muted">These credentials have been automatically saved to your configuration.</p>
+    </div>
+  </div>
 
-  <div>API Password</div>
-  <span id="password">{{}}</span>
-</div>
-
-<div id="config" class="card">
-  <h1>Configuration Editor</h1>
-  <button class="startPairingProcess btn btn-primary center-it">Re pair TV</button>
+  <div id="config" class="card" style="display:none;">
+    <div class="card-body">
+      <h1>Configuration Editor</h1>
+      <button class="startPairingProcess btn btn-primary center-it">Re-pair TV</button>
+    </div>
+  </div>
 </div>
 
 <script src="https://ajax.googleapis.com/ajax/libs/jquery/3.5.1/jquery.min.js"></script>
