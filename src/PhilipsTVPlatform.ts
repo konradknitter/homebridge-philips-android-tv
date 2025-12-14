@@ -64,12 +64,27 @@ export class PhilipsAndroidTVPlatform implements DynamicPlatformPlugin {
 
               // Handle Bridged Accessories
               if (tv.dedicatedVolumeLightbulb) {
+                  this.log.info(`[${tv.name}] Setting up dedicated volume lightbulb`);
                   await this.setupBridgedAccessory(
                       tv.name + ' Volume',
                       uniqueId + '.volume',
                       this.api.hap.Categories.LIGHTBULB,
                       this.api.hap.Service.Lightbulb,
                       (service) => {
+                          service.getCharacteristic(this.api.hap.Characteristic.On)
+                              .on('get', (callback) => {
+                                  tvAccessory.getMute((err, value) => {
+                                      if (err) {
+                                          callback(err);
+                                      } else {
+                                          callback(null, !value);
+                                      }
+                                  });
+                              })
+                              .on('set', (value, callback) => {
+                                  tvAccessory.setMute(!value, callback);
+                              });
+
                           service.getCharacteristic(this.api.hap.Characteristic.Brightness)
                               .on('get', tvAccessory.getVolume.bind(tvAccessory))
                               .on('set', tvAccessory.setVolume.bind(tvAccessory));
@@ -79,6 +94,7 @@ export class PhilipsAndroidTVPlatform implements DynamicPlatformPlugin {
               }
 
               if (tv.dedicatedMuteSwitch) {
+                  this.log.info(`[${tv.name}] Setting up dedicated mute switch`);
                   await this.setupBridgedAccessory(
                       tv.name + ' Mute Switch',
                       uniqueId + '.mute',

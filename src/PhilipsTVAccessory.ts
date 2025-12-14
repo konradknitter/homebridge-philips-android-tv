@@ -102,6 +102,10 @@ export class PhilipsTVAccessory {
         this.log = log;
         this.channels = new PhilipsTVChannels;
 
+        if (this.config.alternatingPlayPause) {
+            this.log.info('[' + this.config.name + '] Alternating Play/Pause enabled.');
+        }
+
         this.initializeKeyMap();
 
         const auth: Authentication = {
